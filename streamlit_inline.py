@@ -24,7 +24,10 @@ def origin(value):
 
 
 def request(base, route, method='GET', headers=None):
-    req = Request(base + route, method=method, headers={'Accept':'application/json', **(headers or {})})
+    # Identify this server integration explicitly rather than using urllib's default signature.
+    req = Request(base + route, method=method, headers={
+        'Accept': 'application/json', 'User-Agent': 'Oneulhere-Streamlit-Session/1.0', **(headers or {}),
+    })
     with build_opener(NoRedirect).open(req, timeout=12) as r:
         return loads(r.read()), r.headers
 
