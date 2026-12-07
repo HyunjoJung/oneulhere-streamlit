@@ -8,7 +8,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import gettempdir
 from time import perf_counter
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 import pandas as pd
@@ -29,7 +30,8 @@ def read_catalog():
 
 
 def fetch_json(url):
-    with urlopen(Request(url, headers={"Accept": "application/json"}), timeout=PUBLIC_TIMEOUT) as response:
+    headers = {"Accept": "application/json", "User-Agent": "Oneulhere-Course-Demo/1.0"}
+    with urlopen(Request(url, headers=headers), timeout=PUBLIC_TIMEOUT) as response:
         return json.load(response)
 
 
@@ -56,6 +58,18 @@ def load_weather(endpoint, current_day):
     if weather.get("temp") is None or not weather.get("forecastAt"):
         raise ValueError("Forecast not confirmed")
     return weather
+
+
+@st.cache_data(ttl=API_TTL, show_spinner=False)
+def load_backup_weather(center, current_day):
+    latitude, longitude = center
+    args = urlencode({"latitude": latitude, "longitude": longitude, "current": "temperature_2m",
+                      "daily": "precipitation_probability_max", "timezone": "Asia/Seoul", "forecast_days": 1})
+    result = fetch_json("https://api.open-meteo.com/v1/forecast?" + args)
+    if result["daily"]["time"][0] != current_day or result["current"]["temperature_2m"] is None:
+        raise ValueError("No verified forecast for today")
+    return {"temp": result["current"]["temperature_2m"], "pop": result["daily"]["precipitation_probability_max"][0],
+            "sourceLabel": "Open-Meteo 보조 예보", "forecastAt": result["current"]["time"]}
 
 
 def log_observation(kind, outcome, elapsed_ms, usage=None):
@@ -95,9 +109,18 @@ async def collect_answers(region, results):
         try:
             data = await asyncio.to_thread(loader, *args)
             status = "조회 완료"
-        except (URLError, OSError, ValueError, KeyError, TypeError):
-            data = clean_places(region["items"]) if kind == "관광지" else None
-            status = "저장본 사용" if data else "확인 불가"
+        except (URLError, OSError, ValueError, KeyError, TypeError) as error:
+            suffix = f" (HTTP {error.code})" if isinstance(error, HTTPError) else ""
+            if kind == "관광지":
+                data = clean_places(region["items"])
+                status = ("저장본 사용" if data else "확인 불가") + suffix
+            else:
+                try:
+                    data = await asyncio.to_thread(load_backup_weather, tuple(region["center"]), date_key)
+                    status = "보조 예보 사용" + suffix
+                except (URLError, OSError, ValueError, KeyError, TypeError, IndexError):
+                    data = None
+                    status = "확인 불가" + suffix
         observed_ms = (perf_counter() - t0) * 1000
         log_observation(kind, status, observed_ms)
         return kind, data, status
@@ -114,9 +137,9 @@ async def collect_answers(region, results):
             yield f"**관광지.** {region['name']}에서 {len(data or [])}곳을 확인했어요. ({source})\n\n"
         elif data:
             temp = data["temp"]
-            summary = data.get("label") or "날씨 상태 미제공"
+            summary = f"{data['label']}, " if data.get("label") else ""
             rain = f", 강수 확률 {data['pop']}%" if data.get("pop") is not None else ""
-            yield f"**날씨.** {summary}, {temp}°C{rain} ({data['sourceLabel'] if 'sourceLabel' in data else '기상청'})\n\n"
+            yield f"**날씨.** {summary}{temp}°C{rain} ({data.get('sourceLabel', '기상청')})\n\n"
         else:
             yield "**날씨.** 예보를 확인하지 못했어요. 관광지 조회 결과는 볼 수 있어요.\n\n"
 
@@ -178,7 +201,7 @@ def show_monitoring():
     today_log = observed[observed["day"] == today]
     a, b, c = st.columns(3)
     a.metric("오늘 조회 작업", len(today_log))
-    b.metric("미확인·저장본 전환", int((today_log["outcome"] != "조회 완료").sum()))
+    b.metric("미확인·대체 출처 사용", int((today_log["outcome"] != "조회 완료").sum()))
     t = today_log["total_tokens"].dropna()
     c.metric("오늘 AI 토큰", f"{int(t.sum()):,}" if len(t) else "기록 없음")
     daily = observed.groupby(["day", "kind"]).size().unstack(fill_value=0)
@@ -200,7 +223,7 @@ def render_course():
     regions = catalog["regions"]
     key, model = model_config()
     st.title("오늘은여기 · 스마트관광 수업 시연")
-    st.caption("지역을 고르면 관광공사 관광지와 기상청 예보를 서로 기다리지 않고 받아옵니다.")
+    st.caption("지역을 고르면 관광공사 관광지와 오늘 예보를 서로 기다리지 않고 받아옵니다.")
     a, b = st.tabs(["여행 Q&A", "조회·사용량 대시보드"])
     with a:
         code = st.selectbox("여행 지역", tuple(regions), format_func=lambda value: regions[value]["name"], key="course_region")
@@ -225,7 +248,7 @@ def render_course():
         if saved and saved[0] == code:
             places = saved[2].get("관광지", ([], None))[0]
             st.dataframe([{"장소": p["title"], "주소": p["addr1"]} for p in places], hide_index=True)
-        st.caption(catalog["source"] + " · 기상청 단기예보")
+        st.caption(catalog["source"] + " · 기상청 단기예보 또는 Open-Meteo 보조 예보")
         st.link_button("원본 오늘은여기에서 코스 만들기", ORIGINAL)
     with b:
         show_monitoring()
