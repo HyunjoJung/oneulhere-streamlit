@@ -62,14 +62,7 @@ def render_original():
 
 
 view = st.query_params.get("view")
-if view == "presenter":
-    from presenter_auth import require_presenter
-
-    if require_presenter():
-        from course_demo import render_course
-
-        render_course()
-elif view == "course":
+if view == "course":
     from course_demo import render_course
 
     render_course()
