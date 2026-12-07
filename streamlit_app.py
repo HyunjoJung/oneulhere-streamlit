@@ -61,7 +61,15 @@ def render_original():
     st.html(f"<script>{script}</script>", unsafe_allow_javascript=True)
 
 
-if st.query_params.get("view") == "course":
+view = st.query_params.get("view")
+if view == "presenter":
+    from presenter_auth import require_presenter
+
+    if require_presenter():
+        from course_demo import render_course
+
+        render_course()
+elif view == "course":
     from course_demo import render_course
 
     render_course()
