@@ -45,25 +45,46 @@ def load_manifest():
     return base, app_origin, data
 
 
+class SessionConnectionError(ValueError):
+    pass
+
+
 def backend_session(base, bridge):
     if not getattr(st.user, 'is_logged_in', False):
         return None
     subject = st.user.get('sub')
     access = st.user.tokens.get('access')
     if not subject or not access:
-        raise ValueError('Missing Kakao access token')
+        raise SessionConnectionError('카카오 토큰을 받지 못했어요. 다시 로그인해 주세요.')
     old = st.session_state.get('inline_session')
     if old and old['subject'] == subject and old['expires_at'] > time()*1000:
         return old['token']
-    result, headers = request(base, '/api/auth/streamlit-session', 'POST', {
-        'Authorization': 'Bearer ' + access, 'X-Oneulhere-Streamlit-Key': bridge,
-    })
+    try:
+        result, headers = request(base, '/api/auth/streamlit-session', 'POST', {
+            'Authorization': 'Bearer ' + access, 'X-Oneulhere-Streamlit-Key': bridge,
+        })
+    except HTTPError as exc:
+        known = {
+            'BRIDGE_DISABLED', 'NOT_AUTHORIZED', 'KAKAO_TOKEN_EXPIRED',
+            'KAKAO_TOKEN_INVALID', 'KAKAO_UNAVAILABLE', 'KAKAO_IDENTITY_MISMATCH',
+            'BRIDGE_UNAVAILABLE', 'API_UNAVAILABLE',
+        }
+        try:
+            code = loads(exc.read(8192)).get('error', {}).get('code')
+        except (ValueError, AttributeError, OSError):
+            code = None
+        detail = code if isinstance(code, str) and code in known else f'HTTP {exc.code}'
+        raise SessionConnectionError(f'여행 서버가 연결을 완료하지 못했어요. ({detail})') from None
+    except (URLError, TimeoutError):
+        raise SessionConnectionError('Streamlit에서 여행 서버에 연결하지 못했어요. (NETWORK)') from None
+    except ValueError:
+        raise SessionConnectionError('여행 서버가 올바른 응답을 주지 않았어요. (RESPONSE)') from None
     jar = SimpleCookie()
     for item in headers.get_all('Set-Cookie', []):
         jar.load(item)
     cookie = jar.get('__Host-oneulhere_session')
     if not cookie or not fullmatch(r'[A-Za-z0-9_-]{40,64}', cookie.value):
-        raise ValueError('Invalid backend session')
+        raise SessionConnectionError('여행 서버가 세션을 발급하지 못했어요. (SESSION_COOKIE)')
     token = cookie.value
     st.session_state['inline_session'] = {'subject': subject, 'token': token, 'expires_at': result['expiresAt']}
     return token
@@ -159,8 +180,9 @@ def render_inline():
             if origin(cfg['backend_origin']) != backend or origin(cfg['streamlit_origin']) != app_origin:
                 raise ValueError('Authentication origins differ from the verified release')
             session = backend_session(backend, cfg['bridge_key'])
-    except (KeyError, ValueError, HTTPError, URLError, TimeoutError, OSError):
+    except (KeyError, ValueError, OSError) as error:
         st.error('카카오 로그인은 됐지만 여행 서버에 연결하지 못했어요.')
+        st.caption(str(error) if isinstance(error, SessionConnectionError) else 'Streamlit 여행 서버 연결 설정을 확인해 주세요. (CONFIG)')
         if st.button('다시 로그인'):
             st.logout()
         return
