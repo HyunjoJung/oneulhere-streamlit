@@ -32,10 +32,9 @@ def request(base, route, method='GET', headers=None):
         return loads(r.read()), r.headers
 
 
-@st.cache_data(show_spinner=False)
 def load_manifest():
-    # Pin the browser asset listing to the verified build, so anonymous rendering
-    # does not depend on an outbound request or on private authentication settings.
+    # Read the packaged release on each run. Streamlit's cross-run cache would
+    # otherwise keep using the old asset URLs when only the manifest changes.
     data = loads(Path(__file__).with_name('streamlit_inline_release.json').read_text(encoding='utf-8'))
     base = origin(data['backend'])
     app_origin = origin(data['streamlit_origin'])
