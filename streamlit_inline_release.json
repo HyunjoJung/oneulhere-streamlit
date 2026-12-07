@@ -1,5 +1,5 @@
 {
-  "entry": "https://oneulhere-replica.pages.dev/assets/index-DVFElq9i.js",
+  "entry": "https://oneulhere-replica.pages.dev/assets/index-Ols2jXnP.js",
   "css": "https://oneulhere-replica.pages.dev/assets/index-kFO1KFO7.css",
   "attrs": {
     "lang": "ko",
@@ -9,7 +9,7 @@
     "data-seed-user-color-scheme": "system",
     "data-oneulhere-theme-preference": "system"
   },
-  "commit": "7ce79591143ab9ae92d8d764fd53d6585443667a",
+  "commit": "342388dce55c962cd3013b43ba444f85dbdd77e2",
   "backend": "https://oneulhere-replica.pages.dev",
   "streamlit_origin": "https://oneulhere.streamlit.app"
 }

@@ -120,6 +120,11 @@ SCRIPT = r"""
     if (candidate === undefined || candidate === null) return candidate;
     const u = new URL(String(candidate), host.location.href);
     if (u.origin !== options.origin) return candidate;
+    if (u.pathname.startsWith('/trips/')) {
+      u.searchParams.delete('view');
+      const route = u.pathname + u.search + u.hash;
+      return '/?' + new host.URLSearchParams({view: marker, route}).toString();
+    }
     u.searchParams.set('view', marker);
     return u.pathname + u.search + u.hash;
   };
