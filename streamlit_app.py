@@ -62,7 +62,11 @@ def render_original():
 
 
 view = st.query_params.get("view")
-if view == "course":
+if view == "react-check" or (view is None and (getattr(st.user, "is_logged_in", False) or "invite" in st.query_params)):
+    from streamlit_inline import render_inline
+
+    render_inline()
+elif view == "course":
     from course_demo import render_course
 
     render_course()
