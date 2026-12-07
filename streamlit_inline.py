@@ -1,6 +1,7 @@
 """Mount the original React web surface directly in a Streamlit-owned document."""
 from http.cookies import SimpleCookie
 from json import dumps, loads
+from pathlib import Path
 from re import fullmatch
 from time import time
 from urllib.error import HTTPError, URLError
@@ -28,16 +29,20 @@ def request(base, route, method='GET', headers=None):
         return loads(r.read()), r.headers
 
 
-@st.cache_data(ttl='1m', show_spinner=False)
-def load_manifest(base):
-    data, _ = request(base, '/streamlit-inline.json')
+@st.cache_data(show_spinner=False)
+def load_manifest():
+    # Pin the browser asset listing to the verified build, so anonymous rendering
+    # does not depend on an outbound request or on private authentication settings.
+    data = loads(Path(__file__).with_name('streamlit_inline_release.json').read_text(encoding='utf-8'))
+    base = origin(data['backend'])
+    app_origin = origin(data['streamlit_origin'])
     for key, suffix in [('entry','.js'), ('css','.css')]:
         url = data.get(key, '')
         if not url.startswith(base + '/assets/') or not url.endswith(suffix):
             raise ValueError('Untrusted asset manifest')
         if not fullmatch(r'https://[A-Za-z0-9.-]+/assets/[A-Za-z0-9_.-]+', url):
             raise ValueError('Untrusted asset URL')
-    return data
+    return base, app_origin, data
 
 
 def backend_session(base, bridge):
@@ -143,15 +148,17 @@ def render_inline():
         st.login('kakao')
         st.stop()
     try:
-        cfg = st.secrets['native_trips']
-        backend = origin(cfg['backend_origin'])
-        app_origin = origin(cfg['streamlit_origin'])
-        assets = load_manifest(backend)
-    except (KeyError, FileNotFoundError, ValueError, HTTPError, URLError, TimeoutError, OSError):
+        backend, app_origin, assets = load_manifest()
+    except (KeyError, ValueError, OSError):
         st.error('원본 여행 화면을 불러오지 못했어요. 공개 기본 화면은 그대로 이용할 수 있어요.')
         return
     try:
-        session = backend_session(backend, cfg['bridge_key'])
+        session = None
+        if getattr(st.user, 'is_logged_in', False):
+            cfg = st.secrets['native_trips']
+            if origin(cfg['backend_origin']) != backend or origin(cfg['streamlit_origin']) != app_origin:
+                raise ValueError('Authentication origins differ from the verified release')
+            session = backend_session(backend, cfg['bridge_key'])
     except (KeyError, ValueError, HTTPError, URLError, TimeoutError, OSError):
         st.error('카카오 로그인은 됐지만 여행 서버에 연결하지 못했어요.')
         if st.button('다시 로그인'):
